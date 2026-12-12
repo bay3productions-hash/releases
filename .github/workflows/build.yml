@@ -1,39 +1,48 @@
-name: Build JSON
+name: Build VST3 Plugin
 
 on:
   push:
-    branches:
-      - main
-  schedule:
-    # * is a special character in YAML so you have to quote this string
-    - cron:  '0 * * * *'
+  workflow_dispatch:
 
 jobs:
-  build:
+  build-vst3:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            platform: Windows-x64
+            cmake_args: ""
+          - os: macos-latest
+            platform: macOS-Universal
+            cmake_args: "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
 
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
 
     steps:
-    - uses: actions/checkout@v4
-    - name: Set up Python 3.12
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install PyGithub
-    - name: Run script and commit changes
-      run: |
-        python release.py
-        echo "Setting up git credentials..."
-        git remote set-url origin https://x-access-token:"$GITHUB_TOKEN"@github.com/"$GITHUB_REPOSITORY".git
-        git config --global user.email "actions@github.com"
-        git config --global user.name "actions"
-        echo "Git credentials configured."
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-        git checkout main
-        git add .
-        git commit -m "Automatic update of data" && git push --set-upstream origin main || true
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Locate CMakeLists.txt & disable local system folder copy
+        shell: bash
+        run: |
+          if [ -f "MidiTriggerPan/CMakeLists.txt" ]; then
+            echo "SRC_DIR=MidiTriggerPan" >> $GITHUB_ENV
+            sed -i.bak 's/COPY_PLUGIN_AFTER_BUILD TRUE/COPY_PLUGIN_AFTER_BUILD FALSE/g' MidiTriggerPan/CMakeLists.txt
+          else
+            echo "SRC_DIR=." >> $GITHUB_ENV
+            sed -i.bak 's/COPY_PLUGIN_AFTER_BUILD TRUE/COPY_PLUGIN_AFTER_BUILD FALSE/g' CMakeLists.txt
+          fi
+
+      - name: Configure CMake & Fetch JUCE
+        shell: bash
+        run: cmake -S "${{ env.SRC_DIR }}" -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
+
+      - name: Compile VST3
+        shell: bash
+        run: cmake --build build --config Release --target MidiTriggerPan_VST3
+
+      - name: Package VST3 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MIDI-Trigger-Pan-VST3-${{ matrix.platform }}
+          path: build/MidiTriggerPan_artefacts/**/VST3/MIDI Trigger Pan.vst3
