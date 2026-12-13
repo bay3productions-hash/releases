@@ -1,0 +1,50 @@
+name: Build VST3 Plugin
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-vst3:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            platform: Windows-x64
+            cmake_args: ""
+          - os: macos-latest
+            platform: macOS-Universal
+            cmake_args: "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate CMakeLists.txt & disable local system folder copy
+        shell: bash
+        run: |
+          CMAKE_FILE=$(find . -name "CMakeLists.txt" -not -path "./build/*" | head -n 1)
+          if [ -z "$CMAKE_FILE" ]; then
+            echo "Error: CMakeLists.txt not found in repository!"
+            exit 1
+          fi
+          SRC_DIR=$(dirname "$CMAKE_FILE")
+          echo "Found CMakeLists.txt in: $SRC_DIR"
+          echo "SRC_DIR=$SRC_DIR" >> $GITHUB_ENV
+          sed -i.bak 's/COPY_PLUGIN_AFTER_BUILD TRUE/COPY_PLUGIN_AFTER_BUILD FALSE/g' "$CMAKE_FILE"
+
+      - name: Configure CMake & Fetch JUCE
+        shell: bash
+        run: cmake -S "${{ env.SRC_DIR }}" -B build -DCMAKE_BUILD_TYPE=Release ${{ matrix.cmake_args }}
+
+      - name: Compile VST3
+        shell: bash
+        run: cmake --build build --config Release --target MidiTriggerPan_VST3
+
+      - name: Package VST3 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MIDI-Trigger-Pan-VST3-${{ matrix.platform }}
+          path: build/MidiTriggerPan_artefacts/**/VST3/MIDI Trigger Pan.vst3
